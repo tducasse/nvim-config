@@ -4,7 +4,7 @@ Single-file Neovim config (`init.lua`) targeting **Neovim >= 0.12**, built to be
 self-bootstrapping: clone it, open `nvim`, and it installs everything it can by
 itself. Works on macOS and WSL from the same file.
 
-Deliberately minimal, and native-first — LSP, diagnostics, keymaps and snippets
+Minimal and native-first — LSP, diagnostics, keymaps and snippets
 use built-in Neovim APIs wherever they exist rather than a plugin.
 
 ## Setup
@@ -129,7 +129,7 @@ Most of these are **Neovim 0.11+ built-in defaults**, not config:
 
 ## What installs itself
 
-Deliberately, no package manager is required for any of this:
+No system package manager is required for any of this:
 
 | Component | Mechanism |
 | --- | --- |
@@ -229,50 +229,39 @@ the project and restart. Not a config problem.
 
 - **Diagnostics** show nothing inline. Signs and underlines mark the line, and
   the full message appears in a float on `CursorHold` (`updatetime` controls the
-  delay). `virtual_text` truncates at the window edge and `virtual_lines` pushes
-  the buffer down; a float costs no buffer space, which matters for long
-  TypeScript errors. The autocmd bails if another float is already open so a
-  hover is not clobbered.
-- **LSP** is configured with the native `vim.lsp.config()` / `vim.lsp.enable()`
-  API. A single `vim.lsp.config("*", ...)` supplies capabilities to every
-  server. `nvim-lspconfig` is kept only for its `lsp/*.lua` data (cmd,
-  filetypes, root markers).
-- **`mason-lspconfig` is deliberately absent.** Its remaining jobs were mapping
-  lspconfig names to Mason package names and auto-enabling servers, both of
-  which `init.lua` does explicitly. One list, named the way Mason names them.
-- **`fugitive` is kept despite heavy overlap** with gitsigns/neogit/codediff,
-  for `:Git <anything>` and 3-way conflict resolution (`:Gdiffsplit!` then
-  `:diffget //2` / `//3`). It is lazy, so it costs no startup time. `:GBrowse`
-  is *not* wired up — it requires `tpope/vim-rhubarb`.
-- **`conform` uses `format_on_save`**, which is synchronous on `BufWritePre` and
-  writes once. The `format_after_save` variant writes, formats, then writes
-  again, double-firing file watchers and HMR. It runs `stylua` for Lua and
-  falls back to the attached LSP's formatter elsewhere (`ruby_lsp`, `zls`).
-- **JS/TS are fixed by the eslint LSP, not conform.** ESLint fix-all (which
-  also applies Prettier when it runs as an ESLint plugin) is a command/code
-  action, not LSP formatting, so conform cannot trigger it; a `BufWritePre`
-  hook sends `eslint.applyAllFixes` instead. conform is set to
-  `lsp_format = "never"` for those filetypes so `tsc`'s formatter does not
-  fight Prettier. `eslint_d` was dropped: output is identical, and it broke on
-  repos whose tooling prints warnings to stdout.
-  - The hook does not use `:LspEslintFixAll`, whose 1s timeout loses the
-    first save of a session: loading ESLint and typescript-eslint takes
-    3-10s in type-aware repos. On attach, the config requests the fix-all
-    code action in the background (computed, never applied) to warm the
-    server, so the first save takes ~200ms.
-- **TypeScript uses `tsc`, the TypeScript 7 native LSP** (`tsc --lsp`), not
-  `ts_ls`. lspconfig picks the project's `node_modules/.bin/tsc` if it is 7+,
-  otherwise Mason's. Repos still on TS 5/6 work, but diagnostics come from
-  TS 7 and can differ slightly from that repo's build. Fallback if a feature
-  is missing: `vtsls`.
-- **Mason tools are not version-pinned** (plugins are, via `lazy-lock.json`):
-  a new machine gets the latest of each. Pin with
-  `{ "zls", version = "x.y.z" }` if needed, which matters mostly for ZLS
-  because it must match the local Zig version.
+  delay), which keeps long TypeScript errors readable without shifting or
+  truncating the buffer. The autocmd bails if another float is already open so
+  a hover is not clobbered.
+- **LSP** uses the native `vim.lsp.config()` / `vim.lsp.enable()` API. A single
+  `vim.lsp.config("*", ...)` supplies capabilities to every server.
+  `nvim-lspconfig` provides only the `lsp/*.lua` data (cmd, filetypes, root
+  markers).
+- **One Mason list.** `mason-tool-installer`'s `ensure_installed` holds every
+  external binary, by Mason package name, and `vim.lsp.enable()` lists the
+  servers, so there is no `mason-lspconfig`.
+- **TypeScript** runs on `tsc --lsp`, the TypeScript 7 native language server.
+  It uses the project's `node_modules/.bin/tsc` when that is 7+, otherwise
+  Mason's, so diagnostics in TS 5/6 repos come from TS 7.
+- **JS/TS on save** go through the eslint LSP: a `BufWritePre` hook sends
+  `eslint.applyAllFixes`, which also applies Prettier where it runs as an
+  ESLint plugin. Fix-all is an LSP command rather than formatting, so it lives
+  outside conform, and conform is set to `lsp_format = "never"` for these
+  filetypes so `tsc`'s formatter stays out of the way. On attach, the hook
+  requests the fix-all code action in the background (computed, never applied)
+  to load ESLint and typescript-eslint ahead of the first save; saves take
+  ~100-500ms. The request timeout is 10s.
+- **conform** formats with `format_on_save`, synchronous on `BufWritePre`, so
+  each save writes once. It runs `stylua` for Lua and the attached LSP's
+  formatter elsewhere (`ruby_lsp`, `zls`).
+- **Versions.** Plugins are pinned by `lazy-lock.json`; Mason tools install at
+  their latest version.
+- **`fugitive`** provides `:Git <anything>` and 3-way conflict resolution
+  (`:Gdiffsplit!` then `:diffget //2` / `//3`), alongside gitsigns, neogit and
+  codediff. It is lazy-loaded. `:GBrowse` is not wired up (it needs
+  `tpope/vim-rhubarb`).
 - **Treesitter folding** is enabled, with files fully open by default
   (`foldlevel` and `foldlevelstart` are 99). Use `za` to toggle a fold,
   `zc` / `zo` to close / open it, and `zM` / `zR` to close / open all folds.
-- **Single file on purpose.** At ~560 lines with 16 plugin specs, splitting into
-  `lua/plugins/*.lua` would mean more files than concepts and would hide the
-  load-order constraints in the Treesitter and Mason blocks. Revisit if any
-  section passes ~150 lines, or if platform-specific plugin sets are needed.
+- **Single file.** `init.lua` (~560 lines, 16 plugin specs) keeps the
+  load-order constraints in the Treesitter and Mason blocks visible in one
+  place.
