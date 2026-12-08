@@ -367,7 +367,6 @@ require("lazy").setup({
 					"tsc",
 					"lua-language-server",
 					"eslint-lsp",
-					"ruby-lsp",
 					"zls",
 					-- Formatters
 					"stylua",
@@ -478,7 +477,26 @@ require("lazy").setup({
 				},
 			})
 
+			-- ruby-lsp runs on the project's Ruby, not through Mason. The process
+			-- starts in root_dir, so rbenv/rvm resolve `ruby` from .ruby-version
+			-- there; the gem is installed into that Ruby on first start. ruby-lsp
+			-- then builds its composed bundle in .ruby-lsp/ (gitignored) and
+			-- re-execs under it, leaving the project's Gemfile.lock untouched.
+			-- gem install's output goes to stderr: stdout is the LSP channel.
 			vim.lsp.config("ruby_lsp", {
+				cmd = {
+					"ruby",
+					"-e",
+					[[
+begin
+  gem "ruby-lsp"
+rescue Gem::MissingSpecError
+  system(Gem.ruby, "-S", "gem", "install", "ruby-lsp", "--no-document", out: :err) or abort("ruby-lsp: gem install failed")
+  Gem::Specification.reset
+end
+load Gem.bin_path("ruby-lsp", "ruby-lsp")
+]],
+				},
 				flags = { debounce_text_changes = 150 },
 				init_options = {
 					indexing = {

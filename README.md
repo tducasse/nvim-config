@@ -135,7 +135,8 @@ No system package manager is required for any of this:
 | --- | --- |
 | lazy.nvim | Bootstrap clone at the top of `init.lua` |
 | Plugins | lazy.nvim |
-| LSP servers, `stylua` | `mason-tool-installer` → `ensure_installed`, by Mason package name |
+| LSP servers (except `ruby_lsp`), `stylua` | `mason-tool-installer` → `ensure_installed`, by Mason package name |
+| `ruby-lsp` gem | Installed by the `ruby_lsp` start command into the project's Ruby (from `.ruby-version`) on first start in that Ruby |
 | `tree-sitter` CLI | `mason-tool-installer`; Mason ships it as a **prebuilt GitHub release binary**, so no `cargo`, `brew`, or `apt` is needed |
 | Treesitter parsers | `require("nvim-treesitter").install(...)`, compiled locally |
 | blink.cmp's Rust fuzzy matcher | Prebuilt binary fetched by blink because the plugin is pinned to a released tag (`version = "1.*"`); no `cargo` required. Confirm with `:checkhealth blink.cmp`. |
@@ -160,7 +161,7 @@ stacktrace.
 | `rg` (ripgrep) | `brew install ripgrep` | `sudo apt install ripgrep` | Grep pickers in fzf-lua |
 | Nerd Font | see below | see below | Icons in fzf-lua, nvim-tree, lualine |
 | `node` / `npm` | [fnm](https://github.com/Schniz/fnm) | fnm | `tsc`, `eslint` |
-| `ruby` / `gem` | rvm / rbenv | rvm / rbenv | `ruby_lsp` |
+| `ruby` / `gem` | rvm / rbenv, with each project's `.ruby-version` installed | rvm / rbenv | `ruby_lsp` |
 | `zig` | Install a version compatible with ZLS | Install a version compatible with ZLS | Zig compiler used by `zls`; Mason installs ZLS, not Zig |
 
 `node` and `ruby` are managed per-project by version managers, so they are
@@ -188,9 +189,15 @@ in-editor mechanism can do for you.
 
 ## Troubleshooting
 
+### `ruby_lsp` does not attach
+
+Check `:LspLog`. `Your Ruby version is X, but your Gemfile specified Y` means
+the project's Ruby is not installed: run `rbenv install` (or `rvm install`) in
+the project, then `bundle install` there, and restart.
+
 ### `ruby-lsp` fails to install with a zlib `LoadError`
 
-If Mason reports `gem failed with exit code 1` and the log contains
+If `:LspLog` shows `gem install` failing and contains
 `Library not loaded: /opt/homebrew/opt/zlib/lib/libz.1.dylib`, the Ruby
 install is broken, not the config — rvm compiled Ruby against Homebrew's
 keg-only zlib and that formula was later removed (`brew autoremove` will do
@@ -208,7 +215,7 @@ installed-on-request so `brew autoremove` leaves it alone in future:
 brew install zlib
 ```
 
-This breaks every gem operation, not just Mason.
+This breaks every gem operation, not just `ruby-lsp`.
 
 ### `ruby_lsp` exits with code 78
 
@@ -237,8 +244,8 @@ the project and restart. Not a config problem.
   `nvim-lspconfig` provides only the `lsp/*.lua` data (cmd, filetypes, root
   markers).
 - **One Mason list.** `mason-tool-installer`'s `ensure_installed` holds every
-  external binary, by Mason package name, and `vim.lsp.enable()` lists the
-  servers, so there is no `mason-lspconfig`.
+  external binary except the `ruby-lsp` gem, by Mason package name, and
+  `vim.lsp.enable()` lists the servers, so there is no `mason-lspconfig`.
 - **TypeScript** runs on `tsc --lsp`, the TypeScript 7 native language server.
   It uses the project's `node_modules/.bin/tsc` when that is 7+, otherwise
   Mason's, so diagnostics in TS 5/6 repos come from TS 7.
@@ -253,6 +260,11 @@ the project and restart. Not a config problem.
 - **conform** formats with `format_on_save`, synchronous on `BufWritePre`, so
   each save writes once. It runs `stylua` for Lua and the attached LSP's
   formatter elsewhere (`ruby_lsp`, `zls`).
+- **`ruby_lsp`** runs on each project's own Ruby. It starts in the project
+  root, so rbenv/rvm resolve `ruby` from `.ruby-version`, and the start
+  command installs the `ruby-lsp` gem into that Ruby if it is missing.
+  ruby-lsp then builds its composed bundle in `.ruby-lsp/` (gitignored); the
+  project's `Gemfile.lock` is not modified.
 - **Versions.** Plugins are pinned by `lazy-lock.json`; Mason tools install at
   their latest version.
 - **`fugitive`** provides `:Git <anything>` and 3-way conflict resolution
