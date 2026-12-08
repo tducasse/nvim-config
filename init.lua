@@ -297,10 +297,13 @@ require("lazy").setup({
 		cmd = { "ConformInfo" },
 		opts = {
 			formatters_by_ft = {
-				javascript = { "eslint_d" },
-				javascriptreact = { "eslint_d" },
-				typescript = { "eslint_d" },
-				typescriptreact = { "eslint_d" },
+				-- JS/TS are fixed on save by the eslint LSP (see the eslint config
+				-- below). "never" stops conform from falling back to tsc's formatter,
+				-- which would fight Prettier-via-ESLint.
+				javascript = { lsp_format = "never" },
+				javascriptreact = { lsp_format = "never" },
+				typescript = { lsp_format = "never" },
+				typescriptreact = { lsp_format = "never" },
 				lua = { "stylua" },
 			},
 			-- format_on_save is synchronous on BufWritePre: one write. The
@@ -358,13 +361,15 @@ require("lazy").setup({
 			require("mason-tool-installer").setup({
 				ensure_installed = {
 					-- Servers
-					"typescript-language-server",
+					-- TypeScript 7 (native Go port). Its LSP is `tsc --lsp`; lspconfig's
+					-- `tsc` config prefers the project's node_modules/.bin/tsc when that is
+					-- 7+, and otherwise falls back to this one, so older-TS repos still work.
+					"tsc",
 					"lua-language-server",
 					"eslint-lsp",
 					"ruby-lsp",
 					"zls",
 					-- Formatters
-					"eslint_d",
 					"stylua",
 					-- Required by nvim-treesitter; a prebuilt release binary, so this
 					-- needs no cargo/brew/apt.
@@ -419,7 +424,53 @@ require("lazy").setup({
 				settings = { Lua = { diagnostics = { globals = { "vim" } } } },
 			})
 
-			-- Diagnostics only; eslint_d does the formatting via conform
+			-- ESLint fix-all on save, which also covers Prettier when it runs as an
+			-- ESLint plugin. The server's `format` stays off so nothing else invokes it.
+			--
+			-- Not :LspEslintFixAll: its request_sync uses the 1s default timeout, and
+			-- the first fix in a session takes several seconds (up to ~10s in a
+			-- type-aware repo) while ESLint and typescript-eslint load, so the first
+			-- save would silently do nothing. Later fixes take ~100-500ms.
+			vim.api.nvim_create_autocmd("LspAttach", {
+				callback = function(args)
+					local client = vim.lsp.get_client_by_id(args.data.client_id)
+					if not client or client.name ~= "eslint" then
+						return
+					end
+					-- Warm-up: ask for the fix-all edits in the background without
+					-- applying them, so ESLint and typescript-eslint are loaded by the
+					-- time of the first save instead of blocking it.
+					client:request("textDocument/codeAction", {
+						textDocument = { uri = vim.uri_from_bufnr(args.buf) },
+						range = { start = { line = 0, character = 0 }, ["end"] = { line = 0, character = 0 } },
+						context = { only = { "source.fixAll.eslint" }, diagnostics = {} },
+					}, function() end, args.buf)
+					vim.api.nvim_create_autocmd("BufWritePre", {
+						buffer = args.buf,
+						group = vim.api.nvim_create_augroup("eslint_fix_all_" .. args.buf, { clear = true }),
+						callback = function()
+							-- After :LspRestart the old client is gone; the new one re-attaches
+							-- and replaces this autocmd via the per-buffer augroup.
+							if client:is_stopped() then
+								return
+							end
+							local _, err = client:request_sync("workspace/executeCommand", {
+								command = "eslint.applyAllFixes",
+								arguments = {
+									{
+										uri = vim.uri_from_bufnr(args.buf),
+										version = vim.lsp.util.buf_versions[args.buf],
+									},
+								},
+							}, 10000, args.buf)
+							if err then
+								vim.notify("ESLint fix-all failed: " .. err, vim.log.levels.WARN)
+							end
+						end,
+					})
+				end,
+			})
+
 			vim.lsp.config("eslint", {
 				settings = {
 					format = false,
@@ -445,7 +496,7 @@ require("lazy").setup({
 				},
 			})
 
-			vim.lsp.enable({ "ts_ls", "lua_ls", "eslint", "ruby_lsp", "zls" })
+			vim.lsp.enable({ "tsc", "lua_ls", "eslint", "ruby_lsp", "zls" })
 		end,
 	},
 

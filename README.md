@@ -41,13 +41,13 @@ and `:Mason`. It is safe to quit and reopen; everything is idempotent.
 | Find | fzf-lua (+ self-installing `fzf`) |
 | Explorer | nvim-tree |
 | Git | gitsigns, neogit, codediff, fugitive |
-| Format | conform (`eslint_d`, `stylua`) |
+| Format | conform (`stylua`, else LSP formatting); eslint LSP fix-all on save for JS/TS |
 | Complete | blink.cmp |
 | LSP | nvim-lspconfig + mason, mason-tool-installer |
 | Editing / UI | which-key, nvim-surround, lualine |
 | AI | claudecode.nvim |
 
-Servers: `ts_ls`, `lua_ls`, `eslint`, `ruby_lsp`, `zls`.
+Servers: `tsc` (TypeScript 7 native LSP), `lua_ls`, `eslint`, `ruby_lsp`, `zls`.
 
 ## Keymaps
 
@@ -135,7 +135,7 @@ Deliberately, no package manager is required for any of this:
 | --- | --- |
 | lazy.nvim | Bootstrap clone at the top of `init.lua` |
 | Plugins | lazy.nvim |
-| LSP servers, `eslint_d`, `stylua` | `mason-tool-installer` → `ensure_installed`, by Mason package name |
+| LSP servers, `stylua` | `mason-tool-installer` → `ensure_installed`, by Mason package name |
 | `tree-sitter` CLI | `mason-tool-installer`; Mason ships it as a **prebuilt GitHub release binary**, so no `cargo`, `brew`, or `apt` is needed |
 | Treesitter parsers | `require("nvim-treesitter").install(...)`, compiled locally |
 | blink.cmp's Rust fuzzy matcher | Prebuilt binary fetched by blink because the plugin is pinned to a released tag (`version = "1.*"`); no `cargo` required. Confirm with `:checkhealth blink.cmp`. |
@@ -159,7 +159,7 @@ stacktrace.
 | `git`, `curl`, `tar` | preinstalled | `git curl` via apt | lazy.nvim, Mason, parser downloads |
 | `rg` (ripgrep) | `brew install ripgrep` | `sudo apt install ripgrep` | Grep pickers in fzf-lua |
 | Nerd Font | see below | see below | Icons in fzf-lua, nvim-tree, lualine |
-| `node` / `npm` | [fnm](https://github.com/Schniz/fnm) | fnm | `ts_ls`, `eslint`, `eslint_d` |
+| `node` / `npm` | [fnm](https://github.com/Schniz/fnm) | fnm | `tsc`, `eslint` |
 | `ruby` / `gem` | rvm / rbenv | rvm / rbenv | `ruby_lsp` |
 | `zig` | Install a version compatible with ZLS | Install a version compatible with ZLS | Zig compiler used by `zls`; Mason installs ZLS, not Zig |
 
@@ -246,11 +246,33 @@ the project and restart. Not a config problem.
   is *not* wired up — it requires `tpope/vim-rhubarb`.
 - **`conform` uses `format_on_save`**, which is synchronous on `BufWritePre` and
   writes once. The `format_after_save` variant writes, formats, then writes
-  again, double-firing file watchers and HMR.
+  again, double-firing file watchers and HMR. It runs `stylua` for Lua and
+  falls back to the attached LSP's formatter elsewhere (`ruby_lsp`, `zls`).
+- **JS/TS are fixed by the eslint LSP, not conform.** ESLint fix-all (which
+  also applies Prettier when it runs as an ESLint plugin) is a command/code
+  action, not LSP formatting, so conform cannot trigger it; a `BufWritePre`
+  hook sends `eslint.applyAllFixes` instead. conform is set to
+  `lsp_format = "never"` for those filetypes so `tsc`'s formatter does not
+  fight Prettier. `eslint_d` was dropped: output is identical, and it broke on
+  repos whose tooling prints warnings to stdout.
+  - The hook does not use `:LspEslintFixAll`, whose 1s timeout loses the
+    first save of a session: loading ESLint and typescript-eslint takes
+    3-10s in type-aware repos. On attach, the config requests the fix-all
+    code action in the background (computed, never applied) to warm the
+    server, so the first save takes ~200ms.
+- **TypeScript uses `tsc`, the TypeScript 7 native LSP** (`tsc --lsp`), not
+  `ts_ls`. lspconfig picks the project's `node_modules/.bin/tsc` if it is 7+,
+  otherwise Mason's. Repos still on TS 5/6 work, but diagnostics come from
+  TS 7 and can differ slightly from that repo's build. Fallback if a feature
+  is missing: `vtsls`.
+- **Mason tools are not version-pinned** (plugins are, via `lazy-lock.json`):
+  a new machine gets the latest of each. Pin with
+  `{ "zls", version = "x.y.z" }` if needed, which matters mostly for ZLS
+  because it must match the local Zig version.
 - **Treesitter folding** is enabled, with files fully open by default
   (`foldlevel` and `foldlevelstart` are 99). Use `za` to toggle a fold,
   `zc` / `zo` to close / open it, and `zM` / `zR` to close / open all folds.
-- **Single file on purpose.** At ~500 lines with 13 plugins, splitting into
+- **Single file on purpose.** At ~560 lines with 16 plugin specs, splitting into
   `lua/plugins/*.lua` would mean more files than concepts and would hide the
   load-order constraints in the Treesitter and Mason blocks. Revisit if any
   section passes ~150 lines, or if platform-specific plugin sets are needed.
